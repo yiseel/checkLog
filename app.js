@@ -573,17 +573,21 @@ registerSW({ immediate: true });
               .map((d) => {
                 const dt = parse(d);
                 const dow = dt.getDay();
+                const hol = holidayOn(d);
                 const cls = [
                   'day',
                   d === ui.selected ? 'active' : '',
                   dow === 0 ? 'sun' : dow === 6 ? 'sat' : '',
+                  hol ? 'holiday' : '',
                   hasData(d) ? 'has-data' : '',
                 ].join(' ');
+                // 아래 작은 글씨: 오늘·내일 같은 말이 우선, 없으면 공휴일 이름
+                const rel = relativeLabel(d);
                 return `
-                  <button class="${cls}" data-action="select-day" data-date="${d}">
+                  <button class="${cls}" data-action="select-day" data-date="${d}" ${hol ? `title="${esc(hol.name)}"` : ''}>
                     <span class="wd">${WEEKDAYS[dow]}</span>
                     <span class="dn">${dt.getDate()}</span>
-                    <span class="lbl">${relativeLabel(d)}</span>
+                    <span class="lbl">${rel || (hol ? esc(hol.short) : '')}</span>
                     <span class="dot"></span>
                   </button>`;
               })
@@ -611,14 +615,16 @@ registerSW({ immediate: true });
           ${days
             .map((d) => {
               const dow = parse(d).getDay();
+              const hol = holidayOn(d);
               const cls = [
                 'dp-day', 'cal-day',
                 d === ui.selected ? 'on' : '',
                 d === today ? 'today' : '',
-                dow === 0 ? 'sun' : dow === 6 ? 'sat' : '',
+                dow === 0 || hol ? 'sun' : dow === 6 ? 'sat' : '',
                 hasData(d) ? 'has-data' : '',
               ].join(' ');
-              return `<button type="button" class="${cls}" data-action="cal-pick" data-date="${d}" aria-label="${dayLabel(d)}">
+              const label = `${dayLabel(d)}${hol ? ` ${hol.name}` : ''}`;
+              return `<button type="button" class="${cls}" data-action="cal-pick" data-date="${d}" aria-label="${esc(label)}" title="${esc(label)}">
                         ${Number(d.slice(8))}<i class="dot"></i></button>`;
             })
             .join('')}
@@ -1123,6 +1129,93 @@ registerSW({ immediate: true });
     return { ...p, leap: hasLeapMonth(p.y, p.m) };
   }
 
+  /* --- 공휴일 (달력에 빨간 날 + 이름) ---
+   * 법정 공휴일과 대체공휴일만. 선거일·임시공휴일처럼 그때그때 정해지는 날은 넣지 않는다.
+   * 대체공휴일 규칙
+   *  - 설날·추석 연휴(2014~): 연휴 중 일요일이 있거나 다른 공휴일과 겹치면 연휴 다음 첫 평일
+   *  - 어린이날(2014~), 삼일절·광복절·개천절·한글날(2021~), 부처님오신날·크리스마스(2023~):
+   *    토·일요일이거나 다른 공휴일과 겹치면 다음 첫 평일 */
+  const holidayCache = new Map();
+
+  /** 그 해의 공휴일: Map<'YYYY-MM-DD', [{ name, short }]> */
+  function holidaysOf(y) {
+    if (holidayCache.has(y)) return holidayCache.get(y);
+    const map = new Map();
+    const add = (d, name, short = name) => {
+      if (!d) return;
+      if (!map.has(d)) map.set(d, []);
+      map.get(d).push({ name, short });
+    };
+    const ymd = (m, d) => `${y}-${pad(m)}-${pad(d)}`;
+    const groups = []; // 대체공휴일 판단 단위: { days, rule: 'weekend' | 'sunday', since }
+
+    // 양력 고정 [월, 일, 이름, 짧은 이름(달력 칸용), 대체 규칙, 적용 시작 연도]
+    const FIXED = [
+      [1, 1, '신정', '신정'],
+      [3, 1, '삼일절', '삼일절', 'weekend', 2021],
+      [5, 5, '어린이날', '어린이날', 'weekend', 2014],
+      [6, 6, '현충일', '현충일'],
+      [8, 15, '광복절', '광복절', 'weekend', 2021],
+      [10, 3, '개천절', '개천절', 'weekend', 2021],
+      [10, 9, '한글날', '한글날', 'weekend', 2021],
+      [12, 25, '크리스마스', '성탄절', 'weekend', 2023],
+    ];
+    for (const [m, d, name, short, rule, since] of FIXED) {
+      add(ymd(m, d), name, short);
+      if (rule) groups.push({ days: [ymd(m, d)], rule, since });
+    }
+
+    // 음력: 설날(음 1.1 전날~다음날), 부처님오신날(음 4.8), 추석(음 8.15 전날~다음날)
+    const seol = fromLunar(y, 1, 1);
+    if (seol) {
+      const days = [addDays(seol, -1), seol, addDays(seol, 1)];
+      days.forEach((d, i) => add(d, i === 1 ? '설날' : '설날 연휴', '설날'));
+      groups.push({ days, rule: 'sunday', since: 2014 });
+    }
+    const buddha = fromLunar(y, 4, 8);
+    if (buddha) {
+      add(buddha, '부처님오신날', '석가탄신일');
+      groups.push({ days: [buddha], rule: 'weekend', since: 2023 });
+    }
+    const chuseok = fromLunar(y, 8, 15);
+    if (chuseok) {
+      const days = [addDays(chuseok, -1), chuseok, addDays(chuseok, 1)];
+      days.forEach((d, i) => add(d, i === 1 ? '추석' : '추석 연휴', '추석'));
+      groups.push({ days, rule: 'sunday', since: 2014 });
+    }
+
+    // 대체공휴일: 겹친 날은 한 번만 대체한다 (예: 어린이날 = 부처님오신날 → 하루)
+    const isWeekend = (d) => [0, 6].includes(parse(d).getDay());
+    const overlapDone = new Set();
+    groups.sort((a, b) => (a.days[0] < b.days[0] ? -1 : 1));
+    for (const g of groups) {
+      if (y < g.since) continue;
+      let need = false;
+      for (const d of g.days) {
+        const dow = parse(d).getDay();
+        if (g.rule === 'weekend' ? isWeekend(d) : dow === 0) need = true;
+        if (map.get(d).length > 1 && !overlapDone.has(d)) {
+          overlapDone.add(d);
+          need = true;
+        }
+      }
+      if (!need) continue;
+      let sub = addDays(g.days[g.days.length - 1], 1);
+      while (isWeekend(sub) || map.has(sub)) sub = addDays(sub, 1);
+      add(sub, '대체공휴일', '대체휴일');
+    }
+
+    holidayCache.set(y, map);
+    return map;
+  }
+
+  /** 'YYYY-MM-DD' 의 공휴일 { name: '설날 · 삼일절', short: '설날' } 또는 null */
+  function holidayOn(d) {
+    const list = holidaysOf(Number(d.slice(0, 4))).get(d);
+    if (!list) return null;
+    return { name: list.map((h) => h.name).join(' · '), short: list[0].short };
+  }
+
   function eventStartsOn(ev, b) {
     if (b < ev.start) return false;
     if (b === ev.start) return true;
@@ -1520,16 +1613,18 @@ registerSW({ immediate: true });
       .map((d) => {
         const dow = parse(d).getDay();
         const evs = eventsOn(d);
+        const hol = holidayOn(d);
         const cls = [
           'ecal-cell',
           d === p.selected ? 'active' : '',
           d === today ? 'today' : '',
-          dow === 0 ? 'sun' : dow === 6 ? 'sat' : '',
+          dow === 0 || hol ? 'sun' : dow === 6 ? 'sat' : '',
         ].join(' ');
         return `
           <button type="button" class="${cls}" data-action="ev-select" data-date="${d}"
-                  aria-label="${dayLabel(d)}${evs.length ? ` 일정 ${evs.length}개` : ''}">
+                  aria-label="${dayLabel(d)}${hol ? ` ${esc(hol.name)}` : ''}${evs.length ? ` 일정 ${evs.length}개` : ''}">
             <span class="ecal-date">${Number(d.slice(8))}</span>
+            ${hol ? `<span class="ecal-holiday">${esc(hol.short)}</span>` : ''}
             <span class="ecal-dots">
               ${evs.slice(0, 3).map(({ ev }) => `<i style="background:${esc(ev.color || COLORS[0])}"></i>`).join('')}
               ${evs.length > 3 ? '<small>+</small>' : ''}
@@ -1539,6 +1634,7 @@ registerSW({ immediate: true });
       .join('');
 
     const list = eventsOn(p.selected);
+    const selHol = holidayOn(p.selected);
 
     const modal = eventDraft
       ? `
@@ -1566,7 +1662,7 @@ registerSW({ immediate: true });
 
       <section class="section">
         <div class="section-head">
-          <h2>${dayLabel(p.selected)}${list.length ? `<span class="count">${list.length}</span>` : ''}</h2>
+          <h2>${dayLabel(p.selected)}${selHol ? `<span class="holiday-name">${esc(selHol.name)}</span>` : ''}${list.length ? `<span class="count">${list.length}</span>` : ''}</h2>
         </div>
         ${
           list.length
@@ -1659,8 +1755,9 @@ registerSW({ immediate: true });
       .map((d) => {
         const dow = parse(d).getDay();
         const s = dayStats(d);
+        const hol = holidayOn(d);
         const tip = [
-          dayLabel(d),
+          hol ? `${dayLabel(d)} ${hol.name}` : dayLabel(d),
           s.routineRate !== null ? `습관 ${s.routineText} (${s.routineRate}%)` : '',
           s.todoRate !== null ? `할 일 ${s.todoText} (${s.todoRate}%)` : '',
           s.diary ? '일기 작성' : '',
@@ -1668,7 +1765,7 @@ registerSW({ immediate: true });
           .filter(Boolean)
           .join('\n');
         return `
-          <div class="mcal-cell ${d === today ? 'today' : ''} ${d > today ? 'future' : ''} ${dow === 0 ? 'sun' : dow === 6 ? 'sat' : ''}" title="${tip}">
+          <div class="mcal-cell ${d === today ? 'today' : ''} ${d > today ? 'future' : ''} ${dow === 0 || hol ? 'sun' : dow === 6 ? 'sat' : ''}" title="${esc(tip)}">
             <div class="mcal-top">
               <span class="mcal-date">${Number(d.slice(8))}</span>
               ${s.diary ? `<span class="mcal-diary" aria-label="일기 작성">${DIARY_ICON}</span>` : ''}
