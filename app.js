@@ -1820,11 +1820,24 @@ registerSW({ immediate: true });
   const parseAmount = (str) => Number(String(str || '').replace(/[^\d]/g, '')) || 0;
   const ymText = (ym) => `${Number(ym.slice(0, 4))}년 ${Number(ym.slice(5))}월`;
 
-  const incomeOf = (ym) => Number(moneyData().months[ym]?.income) || 0;
+  /**
+   * 수입: 입력한 달부터 다음에 다시 입력한 달 전까지 같은 금액으로 이어진다.
+   * months[ym].income 은 금액이 바뀐 달에만 저장 (0 도 "이 달부터 수입 없음"으로 저장)
+   */
+  function incomeEntry(ym) {
+    const months = moneyData().months;
+    let from = null;
+    for (const k of Object.keys(months)) {
+      if (k <= ym && typeof months[k]?.income === 'number' && (!from || k > from)) from = k;
+    }
+    return from ? { from, income: months[from].income } : null;
+  }
+  const incomeOf = (ym) => incomeEntry(ym)?.income || 0;
   function setIncome(ym, n) {
     const months = moneyData().months;
-    if (n) months[ym] = { ...(months[ym] || {}), income: n };
-    else delete months[ym];
+    delete months[ym];
+    // 앞 달에서 이어지는 금액과 같으면 따로 저장하지 않는다
+    if (n !== incomeOf(ym)) months[ym] = { income: n };
   }
 
   /** 그 달에 적용되는 버전 (versions 는 from 오름차순) */
@@ -2022,6 +2035,7 @@ registerSW({ immediate: true });
           <div class="form-group">
             <label for="money-income">수입 (월급)</label>
             ${amountField({ id: 'money-income', value: d.income })}
+            <p class="hint">다음 달에도 이 금액으로 이어져요. 금액이 바뀐 달에만 다시 입력하면 돼요.</p>
           </div>
           <div class="form-actions">
             <button type="button" class="btn lg" data-action="money-modal-close">취소</button>
@@ -2217,6 +2231,7 @@ registerSW({ immediate: true });
     const p = moneyPage;
     const ym = p.month;
     const income = incomeOf(ym);
+    const incomeFrom = incomeEntry(ym)?.from;
     const list = fixedFor(ym);
     const spent = monthSpent(ym);
     const rest = income - spent;
@@ -2296,6 +2311,13 @@ registerSW({ immediate: true });
         <div class="section-head"><h2>수입</h2></div>
         <button type="button" class="money-income" data-action="edit-income" aria-label="수입 입력">
           <span class="routine-meta">수입 (월급)</span>
+          ${
+            incomeFrom && incomeFrom !== ym
+              ? `<small class="money-income-from">${
+                  incomeFrom.slice(0, 4) === ym.slice(0, 4) ? `${Number(incomeFrom.slice(5))}월` : ymText(incomeFrom)
+                } 금액 그대로</small>`
+              : ''
+          }
           <strong>${income ? won(income) : '<span class="muted">눌러서 입력</span>'}</strong>
           <span class="money-income-edit" aria-hidden="true">${EDIT_ICON}</span>
         </button>
