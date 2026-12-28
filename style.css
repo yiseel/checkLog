@@ -1553,6 +1553,7 @@ p.money-memo { margin: 0.375rem 0 0; white-space: pre-wrap; }
   background: rgba(201, 176, 234, 0.12);
 }
 .saving-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0.625rem; }
+.saving-grid > * { min-width: 0; } /* 칸 안 입력칸이 칸보다 넓어지지 않게 */
 .saving-grid > * > span { display: block; font-size: 0.75rem; color: var(--ink-soft); margin-bottom: 0.25rem; }
 .saving-start .dp-foot { gap: 0.25rem; } /* 지우기 · 오늘 */
 .saving-period > div { display: flex; align-items: center; gap: 0.25rem; }
@@ -1560,7 +1561,7 @@ p.money-memo { margin: 0.375rem 0 0; white-space: pre-wrap; }
 .saving-period em { font-style: normal; font-size: 0.8125rem; margin-right: 0.25rem; }
 .saving-preview { margin: 0.625rem 0 0; font-size: 0.8125rem; font-weight: 600; color: var(--sea-deep); }
 @media (max-width: 26.25rem) {
-  .saving-grid { grid-template-columns: 1fr; }
+  .saving-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* 저축: 세부 내역 페이지의 만기 카드 */
@@ -1586,11 +1587,15 @@ p.money-memo { margin: 0.375rem 0 0; white-space: pre-wrap; }
 .money-total > div:nth-child(2) { border-left: none; padding-left: 0; }
 
 /* 저축 시작일: 직접 입력 + 달력 아이콘 버튼 (모양은 일정 화면 날짜 칸과 같게) */
-.picker-btn.date-typing { cursor: text; padding-right: 0.375rem; }
+.picker-btn.date-typing { width: 100%; max-width: 100%; min-width: 0; cursor: text; padding-right: 0.375rem; }
 .picker-btn.date-typing:focus-within { border-color: rgba(47, 107, 128, 0.45); box-shadow: 0 0 0 3px rgba(47, 107, 128, 0.12); }
 .date-typing input {
-  flex: 1;
+  flex: 1 1 0;
+  width: 100%; /* Safari: 입력칸 기본 너비(글자 20자) 아래로도 줄어들게 */
   min-width: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  border-radius: 0;
   border: none;
   outline: none;
   background: transparent;

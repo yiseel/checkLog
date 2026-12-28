@@ -255,10 +255,12 @@ registerSW({ immediate: true });
     };
     let { error } = await supabase.from('planner_state').upsert(row);
     // 나중에 추가한 컬럼(events, goals, money)이 아직 없으면(schema.sql 미실행) 그 항목만 빼고 저장 → 그 항목은 이 기기에만 보관
+    let skipped = false;
     for (const col of ['events', 'goals', 'money']) {
       if (error && new RegExp(col).test(error.message)) {
         console.warn(`planner_state.${col} 컬럼이 없어 이 항목은 이 기기에만 저장됩니다. supabase/schema.sql 을 실행해 주세요.`);
         delete row[col];
+        skipped = true;
         ({ error } = await supabase.from('planner_state').upsert(row));
       }
     }
@@ -267,6 +269,9 @@ registerSW({ immediate: true });
       setSyncStatus('error', error.message);
       return;
     }
+    // 서버에 못 올린 항목이 있으면 이 기기 시각을 서버보다 최신으로 남겨 둔다.
+    // (시각이 같으면 다음에 열 때 서버 것을 받아와서, 나중에 생긴 컬럼의 빈 값이 이 기기 데이터를 덮어쓴다)
+    if (skipped) stampLocal();
     setSyncStatus('saved');
   }
 
