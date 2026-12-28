@@ -85,6 +85,13 @@ alter table public.planner_state
 
 comment on column public.planner_state.goals is '월 목표. 키는 YYYY-MM, 값은 [{ id, text }]';
 
+-- 가계부 (앱의 db.money: { categories: [{ id, name, color }], months: { 'YYYY-MM': { income } },
+--   fixed: [{ id, startMonth, endMonth, versions: [{ from, categoryId, name, amount, memo, items: [{ id, name, amount }] }] }] })
+alter table public.planner_state
+  add column if not exists money jsonb not null default '{}'::jsonb;
+
+comment on column public.planner_state.money is '가계부. 카테고리, 달별 수입, 매달 반복하는 고정지출(세부 내역 포함)';
+
 alter table public.planner_state
   add column if not exists user_id uuid references auth.users (id) on delete cascade;
 

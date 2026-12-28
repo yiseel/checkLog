@@ -1,6 +1,6 @@
 # CheckLog (체크로그)
 
-습관 · 할 일 · 일기 · 일정과 월 목표를 하루 단위로 기록하는 개인용 데일리 플래너입니다.
+습관 · 할 일 · 일기 · 일정과 월 목표 · 가계부를 하루 단위로 기록하는 개인용 데일리 플래너입니다.
 홈 화면에 설치해서 앱처럼 쓰는 PWA이고, 로그인하면 기록이 계정별로 Supabase에 저장됩니다.
 
 ## 기술 구성
@@ -72,9 +72,11 @@ node scripts/make-pwa-icons.mjs
 | `#/event/new` · `#/event/edit/:id` | 일정 추가 · 수정 팝업 |
 | `#/stats` | 월간 현황 |
 | `#/stats/year` | 연간 현황 |
+| `#/money` | 월 고정지출 (그 달 수입 · 고정지출) |
+| `#/money/expense/:id` | 고정지출 하나의 세부 내역 |
 | `#/login` | 로그인 · 회원가입 |
 
-습관 · 일정 관리 화면은 로그인해야 들어갈 수 있습니다.
+습관 · 일정 · 가계부 관리 화면은 로그인해야 들어갈 수 있습니다.
 
 ### 메인 (`#/`)
 
@@ -83,6 +85,24 @@ node scripts/make-pwa-icons.mjs
 - **습관**: 그날 해야 하는 습관만 나옵니다. 체크박스로 완료를 표시하고, 이름을 눌러도 다른 동작은 하지 않습니다. 추가 · 수정은 › 버튼으로 들어가는 습관 관리 화면에서 합니다.
 - **할 일**: + 버튼으로 편집 모드를 켜면 추가 · 수정 · 삭제 · **내일로 미루기**를 할 수 있습니다. 미루기는 아직 완료하지 않은 할 일에만 나오고, 누르면 다음 날 목록 맨 아래로 옮겨집니다.
 - **일기**: 하루 한 편. 기분 이모지(😄 신남 · 😊 좋음 · 🙂 평온 · 😐 그저 그럼 · 😔 우울 · 😢 슬픔 · 😠 화남 · 😴 피곤)를 함께 고를 수 있습니다.
+
+- **월 고정지출**: 맨 아래에 제목과 › 버튼만 있고, 누르면 가계부 화면으로 들어갑니다.
+
+### 가계부 (`#/money`)
+
+- 달을 넘겨 가며 봅니다. 맨 위에 그 달의 수입(첫 줄)과 고정지출 합계 · 남은 돈(둘째 줄)이 나옵니다.
+- 합계 아래 **수입(월급)** 줄을 누르면 그 달 수입을 입력합니다.
+- **고정지출**: + 버튼으로 카테고리 · 내역명 · 매달 금액 · 메모를 입력하면, **등록한 달부터 매달 자동으로** 나옵니다. 줄 왼쪽 띠와 카테고리 표시가 카테고리 색으로 나옵니다.
+  - 고치면 **보고 있는 달부터** 적용되고 지난 달은 그대로 남습니다(달별 버전으로 저장).
+  - 삭제는 등록한 달에서 하면 완전히 지워지고, 그 뒤 달에서 하면 **그 달부터 그만두기**가 됩니다.
+- 고정지출 한 줄을 누르면 **세부 내역**(`#/money/expense/:id`)으로 들어가 금액을 나눠 적습니다(예: ETF 50만원 → S&P500 20만원 · … ). 하단에 세부 합계, 매달 금액, 나누지 않은 금액(또는 초과)이 나옵니다.
+- 금액을 비워 두면 세부 내역 합계가 그 고정지출의 금액이 됩니다.
+- **저축**: 카테고리가 저축(또는 이름에 저축 · 적금 · 예금이 들어간 카테고리)이면 **시작일**(직접 입력 — 2026.09.15 · 2026-9-15 · 20260915 등 — 또는 달력 아이콘으로 선택)과 **기간(년 · 개월)**을 넣을 수 있습니다. 시작일만 넣어도 저장되고, 시작한 달부터 보고 있는 달까지 몇 회차인지와 지금까지 납입액을 계산해 목록(`22회차`)과 세부 내역의 "저축 현황" 카드에 보여주며, 세부 내역 화면의 기간 문구가 "2026.9.15부터 매달"처럼 시작일 기준으로 바뀝니다.
+  - 입력하는 동안 만기일 · 총 납입 횟수 · 만기까지 납입액을 미리 보여줍니다.
+  - 목록 줄에 `만기 2029.3.15 · 10/36회`가 나오고, 세부 내역 화면에 D-day, 납입 진행 막대, 시작일 · 만기일, 보고 있는 달까지 납입한 금액, 만기까지 총 납입액이 나옵니다.
+  - 만기일은 시작일 + 기간(1/31 + 1개월 → 2/28처럼 말일로 맞춤)이고, 마지막 납입 달 다음부터는 목록에 나오지 않습니다(직접 그만두기를 한 경우는 그 설정을 따름).
+  - 이자는 계산하지 않고 납입 원금만 셉니다.
+- **카테고리별**: 비율 막대와 카테고리별 합계. 연필 버튼(또는 고정지출 팝업의 "카테고리 관리")으로 카테고리를 추가 · 수정 · 삭제합니다. 기본 카테고리는 식비 · 생활 · 교통 · 주거·통신 · 쇼핑·여가 · 의료·건강 · 저축 · 투자 · 기타이고, 색은 파스텔 12색 중에서 고릅니다. 삭제한 카테고리의 고정지출은 "미분류"가 됩니다.
 
 ### 습관
 
@@ -133,6 +153,12 @@ node scripts/make-pwa-icons.mjs
   diary: {},         // { 'YYYY-MM-DD': '내용' | { text, mood } }   ← 기분이 있을 때만 객체
   events: [],        // [{ id, title, start, end, startTime, endTime, place, repeat, lunar, color, memo }]
   goals: {},         // { 'YYYY-MM': [{ id, text }] }   ← 월 목표
+  money: {           // 가계부
+    categories: [],  //   [{ id, name, color }]
+    months: {},      //   { 'YYYY-MM': { income } }
+    fixed: [],       //   [{ id, startMonth, endMonth, autoEnd, saving: { start, years, months },
+                     //      versions: [{ from, categoryId, name, amount, memo, items: [{ id, name, amount }] }] }]
+  },
 }
 ```
 
@@ -154,9 +180,9 @@ node scripts/make-pwa-icons.mjs
 | 테이블 | 내용 |
 | --- | --- |
 | `profiles` | 계정 아이디(`username`). 가입하면 트리거 `handle_new_user`가 자동으로 만듭니다. |
-| `planner_state` | 계정별 전체 기록(`routines` · `routine_checks` · `todos` · `diary` · `events` · `goals`, 모두 jsonb). RLS로 본인 줄만 읽고 씁니다. |
+| `planner_state` | 계정별 전체 기록(`routines` · `routine_checks` · `todos` · `diary` · `events` · `goals` · `money`, 모두 jsonb). RLS로 본인 줄만 읽고 씁니다. |
 
-`events` · `goals` 컬럼이 없는 예전 DB에서는 그 항목(일정 · 월 목표)만 이 기기에 남기고 나머지는 저장합니다. 이 경우 `schema.sql`을 다시 실행하면 됩니다.
+`events` · `goals` · `money` 컬럼이 없는 예전 DB에서는 그 항목(일정 · 월 목표 · 가계부)만 이 기기에 남기고 나머지는 저장합니다. 이 경우 `schema.sql`을 다시 실행하면 됩니다.
 
 ### 로그인 규칙
 
@@ -178,6 +204,7 @@ node scripts/make-pwa-icons.mjs
 | 메인 렌더링 | `renderCalendar`, `renderGoals`, `renderRoutines`, `renderTodos`, `renderDiary`, `renderMain` |
 | 습관 관리 | `openRoutineForm`, `renderRoutineForm`, `renderRoutineSortList` |
 | 일정 · 음력 | `toLunar`, `fromLunar`, `eventsOn`, `openEventForm`, `renderEventPage` |
+| 가계부 | `moneyData`, `renderMoneyMain`, `renderMoneyPage`, `renderExpenseDetail`, `renderMoneyModal` |
 | 월간 현황 | `renderStats`, `renderMonthCalendar`, `renderGoalSummary`, `renderMonthTodos`, `renderMonthDiary`, `showDiaryPopup` |
 | 공용 UI | `showDialog`(alert/confirm 대체), `showToast` |
 | 로그인 화면 · 라우팅 | `renderLogin`, `route` |
