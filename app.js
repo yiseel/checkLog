@@ -19,6 +19,7 @@ registerSW({ immediate: true });
     todos: {},         // { 'YYYY-MM-DD': [{ id, text, done }] }
     diary: {},         // { 'YYYY-MM-DD': '내용' | { text: '내용', mood: '😊' } } — 기분이 있을 때만 객체
     events: [],        // [{ id, title, start, end, startTime, endTime, place, repeat, color, memo }]
+    goals: {},         // { 'YYYY-MM': [{ id, text }] } — 월 목표 · 다짐 (체크 없음)
   });
 
   function loadDB() {
@@ -199,7 +200,8 @@ registerSW({ immediate: true });
       Object.keys(source.todos).length > 0 ||
       Object.keys(source.diary).length > 0 ||
       Object.keys(source.routineChecks).length > 0 ||
-      (source.events || []).length > 0
+      (source.events || []).length > 0 ||
+      Object.keys(source.goals || {}).length > 0
     );
   }
 
@@ -244,14 +246,17 @@ registerSW({ immediate: true });
       todos: db.todos,
       diary: db.diary,
       events: db.events || [],
+      goals: db.goals || {},
       updated_at: updatedAt,
     };
     let { error } = await supabase.from('planner_state').upsert(row);
-    if (error && /events/.test(error.message)) {
-      // planner_state 에 events 컬럼이 아직 없음(schema.sql 미실행) → 나머지는 저장하고 일정은 이 기기에만 보관
-      console.warn('planner_state.events 컬럼이 없어 일정은 이 기기에만 저장됩니다. supabase/schema.sql 을 실행해 주세요.');
-      delete row.events;
-      ({ error } = await supabase.from('planner_state').upsert(row));
+    // 나중에 추가한 컬럼(events, goals)이 아직 없으면(schema.sql 미실행) 그 항목만 빼고 저장 → 그 항목은 이 기기에만 보관
+    for (const col of ['events', 'goals']) {
+      if (error && new RegExp(col).test(error.message)) {
+        console.warn(`planner_state.${col} 컬럼이 없어 이 항목은 이 기기에만 저장됩니다. supabase/schema.sql 을 실행해 주세요.`);
+        delete row[col];
+        ({ error } = await supabase.from('planner_state').upsert(row));
+      }
     }
     if (error) {
       console.warn('Supabase 저장에 실패했습니다.', error.message);
@@ -270,6 +275,8 @@ registerSW({ immediate: true });
       diary: row.diary && typeof row.diary === 'object' ? row.diary : {},
       // events 컬럼이 아직 없으면(undefined) 이 기기에 있던 일정을 유지
       events: Array.isArray(row.events) ? row.events : db.events || [],
+      // goals 컬럼이 아직 없으면(undefined) 이 기기에 있던 월 목표를 유지
+      goals: row.goals && typeof row.goals === 'object' ? row.goals : db.goals || {},
     };
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
@@ -441,6 +448,8 @@ registerSW({ immediate: true });
     selected: todayStr(),
     todoAdding: false,
     todoEditingId: null,
+    goalAdding: false,
+    goalEditingId: null,
     diaryEditing: false,
     calOpen: false, // 메인 달력: 한 달 전체 펼침
     calMonth: null, // 펼친 달력에 보이는 달 'YYYY-MM'
@@ -666,22 +675,61 @@ registerSW({ immediate: true });
   }
 
   /**
-   * 할 일 입력 줄 (추가 · 수정 공용). 저장된 줄(.todo-item)과 같은 배치:
+   * 할 일 · 월 목표 입력 줄 (추가 · 수정 공용). 저장된 줄(.todo-item)과 같은 배치:
    * [체크박스 자리] [입력칸 — 글자 크기·줄 높이 동일] [저장 아이콘] [취소 아이콘]
+   * form: 'todo-add' | 'todo-edit' | 'goal-add' | 'goal-edit'
    */
   function todoInputRow({ form, id = '', value = '', done = false }) {
-    const isAdd = form === 'todo-add';
+    const [kind, mode] = form.split('-');
+    const isAdd = mode === 'add';
+    const noun = kind === 'goal' ? '목표' : '할 일';
     return `
       <li class="item todo-item todo-editing">
         <form class="todo-inline" data-form="${form}" ${id ? `data-id="${id}"` : ''}>
-          <span class="todo-check-slot ${done ? 'done' : ''}" aria-hidden="true"></span>
+          ${kind === 'goal'
+            ? '<span class="goal-bullet" aria-hidden="true"></span>'
+            : `<span class="todo-check-slot ${done ? 'done' : ''}" aria-hidden="true"></span>`}
           <input class="todo-input" name="text" value="${esc(value)}" maxlength="200" autocomplete="off"
-                 placeholder="할 일을 입력해주세요" aria-label="${isAdd ? '새 할 일' : '할 일 수정'}" />
+                 placeholder="${kind === 'goal' ? '이번 달 목표나 다짐을 적어주세요' : '할 일을 입력해주세요'}"
+                 aria-label="${isAdd ? `새 ${noun}` : `${noun} 수정`}" />
           <button class="btn sm icon primary" type="submit" aria-label="저장" title="저장 (Enter)">${SAVE_ICON}</button>
-          <button class="btn sm icon" type="button" data-action="${isAdd ? 'cancel-todo-add' : 'cancel-todo-edit'}"
+          <button class="btn sm icon" type="button" data-action="cancel-${form}"
                   aria-label="취소" title="취소 (Esc)">${CANCEL_ICON}</button>
         </form>
       </li>`;
+  }
+
+  /* ---------- 월 목표: 선택한 날짜가 속한 달의 목표 ---------- */
+  function renderGoals() {
+    const ym = ui.selected.slice(0, 7);
+    const goals = db.goals[ym] || [];
+    const editMode = ui.goalAdding;
+
+    const items = goals
+      .map((g) => {
+        if (editMode && ui.goalEditingId === g.id) return todoInputRow({ form: 'goal-edit', id: g.id, value: g.text });
+        return `
+          <li class="item todo-item goal-item">
+            <span class="goal-bullet" aria-hidden="true"></span>
+            <span class="text">${esc(g.text)}</span>
+            ${editMode ? `
+            <button class="btn sm icon" data-action="edit-goal" data-id="${g.id}" aria-label="수정" title="수정">${EDIT_ICON}</button>
+            <button class="btn sm icon danger" data-action="delete-goal" data-id="${g.id}" aria-label="삭제" title="삭제">${DELETE_ICON}</button>` : ''}
+          </li>`;
+      })
+      .join('');
+
+    const addRow = editMode && !ui.goalEditingId ? todoInputRow({ form: 'goal-add' }) : '';
+
+    return `
+      <section class="section">
+        <div class="section-head">
+          <h2>${Number(ym.slice(5))}월 목표</h2>
+          <button class="add-btn ${editMode ? 'on' : ''}" data-action="add-goal"
+                  aria-label="${editMode ? '편집 닫기' : '월 목표 편집'}" title="${editMode ? '편집 닫기' : '월 목표 추가·수정·삭제'}">${PLUS_ICON}</button>
+        </div>
+        ${goals.length || addRow ? `<ul class="list">${items}${addRow}</ul>` : '<p class="empty">이번 달 목표가 없어요.</p>'}
+      </section>`;
   }
 
   function renderTodos() {
@@ -776,12 +824,14 @@ registerSW({ immediate: true });
 
   function renderMain() {
     if (headerSub) headerSub.innerHTML = `<div class="app-header__sub">${renderCalendar()}</div>`;
-    view.innerHTML = (headerSub ? '' : renderCalendar()) + renderEvents() + renderRoutines() + renderTodos() + renderDiary();
+    view.innerHTML = (headerSub ? '' : renderCalendar()) + renderGoals() + renderEvents() + renderRoutines() + renderTodos() + renderDiary();
   }
 
   function resetEditing() {
     ui.todoAdding = false;
     ui.todoEditingId = null;
+    ui.goalAdding = false;
+    ui.goalEditingId = null;
     ui.diaryEditing = false;
   }
 
@@ -1724,6 +1774,23 @@ registerSW({ immediate: true });
     return { days, done, target, rate };
   }
 
+  // 한 달 요약 (월간 현황 summary · 연간 현황 공용)
+  //  - 습관 달성률: 습관별 월간 달성률의 평균
+  //  - 할 일 달성률: 그 달 할 일 전체 중 완료 비율
+  //  - 작성한 일기: 일기(또는 기분)를 남긴 날 수
+  function monthSummary(ym) {
+    const rows = db.routines.map((r) => ({ r, s: routineMonthStats(r, ym) }));
+    const rated = rows.filter((x) => x.s.rate !== null);
+    const avg = rated.length ? Math.round(rated.reduce((a, x) => a + x.s.rate, 0) / rated.length) : null;
+    const todoAll = Object.keys(db.todos)
+      .filter((d) => d.startsWith(ym + '-'))
+      .flatMap((d) => db.todos[d] || []);
+    const todoDone = todoAll.filter((t) => t.done).length;
+    const todoRate = todoAll.length ? Math.round((todoDone / todoAll.length) * 100) : null;
+    const diaryCount = Object.keys(db.diary).filter((d) => d.startsWith(ym + '-') && hasDiary(d)).length;
+    return { rows, avg, todoAll, todoDone, todoRate, diaryCount };
+  }
+
   // 하루 단위 집계 (종합 달력용)
   function dayStats(dateStr) {
     // 습관: 그 날 해야 하는 습관(매일·요일) 중 체크한 비율. 주 N회 습관은 체크한 날만 분모에 넣는다.
@@ -1788,7 +1855,29 @@ registerSW({ immediate: true });
           <span><i class="mcal-key todo"></i>할 일 달성률</span>
           <span><span class="mcal-diary">${DIARY_ICON}</span>일기 작성</span>
         </div>
+        ${renderGoalSummary(ym)}
+        <button type="button" class="btn lg year-btn" data-action="open-year">
+          ${ym.slice(0, 4)}년 연간 현황 보기 ${NEXT_ICON}
+        </button>
       </section>`;
+  }
+
+  // 월간 현황: 그 달의 월 목표 · 다짐 (읽기 전용)
+  function renderGoalSummary(ym) {
+    const goals = db.goals[ym] || [];
+    return `
+      <div class="goal-summary">
+        <div class="goal-summary-head">
+          <h3>목표</h3>
+        </div>
+        ${
+          goals.length
+            ? `<ul class="goal-list">${goals
+                .map((g) => `<li><span class="goal-bullet" aria-hidden="true"></span>${esc(g.text)}</li>`)
+                .join('')}</ul>`
+            : '<p class="empty">등록된 목표가 없어요.</p>'
+        }
+      </div>`;
   }
 
   // 일기 작성 표시 아이콘 (연필)
@@ -1804,9 +1893,7 @@ registerSW({ immediate: true });
     const isFuture = ym > todayStr().slice(0, 7);
     const today = todayStr();
 
-    const rows = db.routines.map((r) => ({ r, s: routineMonthStats(r, ym) }));
-    const rated = rows.filter((x) => x.s.rate !== null);
-    const avg = rated.length ? Math.round(rated.reduce((a, x) => a + x.s.rate, 0) / rated.length) : null;
+    const { rows, avg, todoAll, todoDone, todoRate, diaryCount } = monthSummary(ym);
 
     const list = rows
       .map(({ r, s }) => {
@@ -1846,14 +1933,6 @@ registerSW({ immediate: true });
         <button class="back-btn" data-action="stats-back" aria-label="뒤로가기">&lsaquo;</button>
         <h2>월간 현황</h2>
       </div>`);
-
-    // 할 일 · 일기 집계
-    const todoAll = Object.keys(db.todos)
-      .filter((d) => d.startsWith(ym + '-'))
-      .flatMap((d) => db.todos[d] || []);
-    const todoDone = todoAll.filter((t) => t.done).length;
-    const todoRate = todoAll.length ? Math.round((todoDone / todoAll.length) * 100) : null;
-    const diaryCount = Object.keys(db.diary).filter((d) => d.startsWith(ym + '-') && hasDiary(d)).length;
 
     const cell = (label, value) => `<div><span class="routine-meta">${label}</span><strong>${value}</strong></div>`;
     const avgText = avg === null ? '-' : avg + '%';
@@ -2337,6 +2416,7 @@ registerSW({ immediate: true });
 
   headerTitle?.addEventListener('click', (e) => {
     if (e.target.closest('[data-action="routine-cancel"]') && routineDraft) leaveRoutineForm();
+    else if (e.target.closest('[data-action="year-back"]') && statsYear) leaveYearStats();
     else if (e.target.closest('[data-action="stats-back"]') && statsMonth) leaveStats();
     else if (e.target.closest('[data-action="events-back"]') && eventPage) leaveEvents();
   });
@@ -2346,6 +2426,114 @@ registerSW({ immediate: true });
     statsTab = 'all';
     if (cameFromMain) history.back();
     else location.hash = '#/';
+  }
+
+  /* =========================================================
+   * 연간 현황 페이지 (#/stats/year) — 월간 현황 종합 탭에서 진입
+   * 1월~12월 한 줄씩: 습관 달성률 · 할 일 달성률 · 작성한 일기
+   * ========================================================= */
+  let statsYear = null; // 2026
+  let cameFromStats = false; // 월간 현황에서 들어왔으면 뒤로가기 = history.back()
+
+  function renderYearStats() {
+    const y = statsYear;
+    const thisYm = todayStr().slice(0, 7);
+
+    setHeaderTitle(`
+      <div class="page-title">
+        <button class="back-btn" data-action="year-back" aria-label="뒤로가기">&lsaquo;</button>
+        <h2>연간 현황</h2>
+      </div>`);
+
+    // 처음 기록한 달 (그보다 앞선 달은 앱을 쓰기 전이라 습관 0%가 아니라 '-'로)
+    const firstYm =
+      [
+        ...Object.keys(db.routineChecks),
+        ...Object.keys(db.todos),
+        ...Object.keys(db.diary),
+        ...Object.keys(db.goals || {}),
+        ...db.routines.map((r) => r.startDate).filter(Boolean),
+      ]
+        .sort()[0]
+        ?.slice(0, 7) || thisYm;
+
+    const months = Array.from({ length: 12 }, (_, i) => {
+      const ym = `${y}-${pad(i + 1)}`;
+      return { ym, m: i + 1, future: ym > thisYm, before: ym < firstYm, s: monthSummary(ym) };
+    });
+
+    // 연간 합계: 습관은 지난 달들의 월 평균, 할 일은 전체 완료 비율, 일기는 합계
+    const past = months.filter((x) => !x.future && !x.before);
+    const routineMonths = past.filter((x) => x.s.avg !== null);
+    const yearRoutine = routineMonths.length
+      ? Math.round(routineMonths.reduce((a, x) => a + x.s.avg, 0) / routineMonths.length)
+      : null;
+    const yearTodoAll = months.reduce((a, x) => a + x.s.todoAll.length, 0);
+    const yearTodoDone = months.reduce((a, x) => a + x.s.todoDone, 0);
+    const yearTodo = yearTodoAll ? Math.round((yearTodoDone / yearTodoAll) * 100) : null;
+    const yearDiary = months.reduce((a, x) => a + x.s.diaryCount, 0);
+
+    const pctText = (v) => (v === null ? '-' : `${v}%`);
+    const cell = (label, value) => `<div><span class="routine-meta">${label}</span><strong>${value}</strong></div>`;
+    // 달성률 한 칸: 이름 · 값 · 얇은 막대
+    const rate = (label, v, kind) => `
+      <div class="ystat ${kind}">
+        <span class="ystat-label">${label}</span>
+        <strong>${pctText(v)}</strong>
+        <span class="ystat-bar"><i style="width:${v || 0}%"></i></span>
+      </div>`;
+
+    const rows = months
+      .map(({ ym, m, future, before, s }) => {
+        // 아직 오지 않은 달 · 기록 시작 전 달: 적어 둔 할 일·일기가 없으면 흐리게
+        const goals = db.goals[ym] || [];
+        const empty = (future || before) && !s.todoAll.length && !s.diaryCount && !goals.length;
+        return `
+          <li>
+            <button type="button" class="year-row ${ym === thisYm ? 'current' : ''} ${empty ? 'future' : ''}"
+                    data-action="year-month" data-month="${ym}" aria-label="${m}월 월간 현황 보기">
+              <span class="year-month">${m}<small>월</small></span>
+              ${rate('습관', future || before ? null : s.avg, 'routine')}
+              ${rate('할 일', s.todoRate, 'todo')}
+              <div class="ystat diary">
+                <span class="ystat-label">일기</span>
+                <strong>${s.diaryCount}<small>개</small></strong>
+              </div>
+              ${
+                goals.length
+                  ? `<span class="year-goals">${goals
+                      .map((g) => `<span class="year-goal"><span class="goal-bullet" aria-hidden="true"></span>${esc(g.text)}</span>`)
+                      .join('')}</span>`
+                  : ''
+              }
+            </button>
+          </li>`;
+      })
+      .join('');
+
+    view.innerHTML = `
+      <section class="section">
+        <div class="month-nav">
+          <button class="nav-btn sm" data-action="year-shift" data-delta="-1" aria-label="이전 해">&lsaquo;</button>
+          <strong>${y}년</strong>
+          <button class="nav-btn sm" data-action="year-shift" data-delta="1" aria-label="다음 해">&rsaquo;</button>
+        </div>
+        <div class="summary" style="--cols:3">
+          ${cell('습관 달성률', pctText(yearRoutine))}
+          ${cell('할 일 달성률', pctText(yearTodo))}
+          ${cell('작성한 일기', `${yearDiary}개`)}
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><h2>월별 현황</h2></div>
+        <ul class="year-list">${rows}</ul>
+      </section>`;
+  }
+
+  function leaveYearStats() {
+    if (cameFromStats) history.back();
+    else location.hash = '#/stats';
   }
 
   function route() {
@@ -2376,10 +2564,18 @@ registerSW({ immediate: true });
       loginState ||= { mode: 'signIn', username: '', password: '', error: '', notice: '', submitting: false };
       renderLogin();
       focusField('.login-form input[name="username"]');
+    } else if (hash === '/stats/year') {
+      routineDraft = null;
+      eventDraft = null;
+      eventPage = null;
+      if (!statsYear) statsYear = Number((statsMonth || ui.selected).slice(0, 4));
+      renderYearStats();
     } else if (hash === '/stats') {
       routineDraft = null;
       eventDraft = null;
       eventPage = null;
+      statsYear = null;
+      cameFromStats = false;
       if (!statsMonth) statsMonth = ui.selected.slice(0, 7);
       renderStats();
     } else if (hash === '/events') {
@@ -2403,6 +2599,7 @@ registerSW({ immediate: true });
       cameFromMain = false;
       routineDraft = null;
       statsMonth = null;
+      statsYear = null;
       eventDraft = null;
       eventPage = null;
       renderMain();
@@ -2424,6 +2621,7 @@ registerSW({ immediate: true });
     'new-routine', 'toggle-routine',
     'add-todo', 'toggle-todo', 'edit-todo', 'delete-todo', 'postpone-todo',
     'edit-diary',
+    'add-goal', 'edit-goal', 'delete-goal',
     'open-events',
   ]);
 
@@ -2452,7 +2650,7 @@ registerSW({ immediate: true });
     'touchstart',
     (e) => {
       swipe = null;
-      if (!statsMonth || e.touches.length !== 1) return;
+      if (location.hash !== '#/stats' || e.touches.length !== 1) return; // 월간 현황에서만
       if (document.querySelector('.modal-backdrop')) return; // 일기 팝업 등이 떠 있으면 무시
       const t = e.touches[0];
       swipe = { x: t.clientX, y: t.clientY, at: Date.now() };
@@ -2462,7 +2660,7 @@ registerSW({ immediate: true });
   view.addEventListener(
     'touchend',
     (e) => {
-      if (!swipe || !statsMonth) return;
+      if (!swipe || location.hash !== '#/stats') return;
       const t = e.changedTouches[0];
       const dx = t.clientX - swipe.x;
       const dy = t.clientY - swipe.y;
@@ -2616,6 +2814,43 @@ registerSW({ immediate: true });
         break;
       }
 
+      /* --- 월 목표 --- */
+      case 'add-goal':
+        // + 버튼: 편집 모드 켜기/끄기
+        ui.goalAdding = !ui.goalAdding;
+        ui.goalEditingId = null;
+        renderMain();
+        if (ui.goalAdding) focusField('[data-form="goal-add"] .todo-input');
+        break;
+      case 'cancel-goal-add':
+        ui.goalAdding = false;
+        ui.goalEditingId = null;
+        renderMain();
+        break;
+      case 'edit-goal':
+        ui.goalEditingId = id; // 편집 모드는 유지
+        renderMain();
+        focusField('[data-form="goal-edit"] .todo-input');
+        break;
+      case 'cancel-goal-edit':
+        ui.goalEditingId = null;
+        renderMain();
+        break;
+      case 'delete-goal': {
+        const ym = ui.selected.slice(0, 7);
+        void showDialog({ message: '이 목표를 삭제할까요?', confirmText: '삭제', cancelText: '취소', danger: true }).then(
+          (ok) => {
+            if (!ok) return;
+            db.goals[ym] = (db.goals[ym] || []).filter((x) => x.id !== id);
+            if (!db.goals[ym].length) delete db.goals[ym];
+            if (ui.goalEditingId === id) ui.goalEditingId = null;
+            saveDB();
+            if (!routineDraft && !statsMonth && !loginState && !eventPage) renderMain();
+          }
+        );
+        break;
+      }
+
       /* --- 일기 --- */
       case 'edit-diary':
         ui.diaryEditing = true;
@@ -2666,6 +2901,23 @@ registerSW({ immediate: true });
         break;
       case 'stats-back':
         leaveStats();
+        break;
+
+      /* --- 연간 현황 --- */
+      case 'open-year':
+        statsYear = Number(statsMonth.slice(0, 4));
+        cameFromStats = true;
+        location.hash = '#/stats/year';
+        break;
+      case 'year-shift':
+        statsYear += Number(el.dataset.delta);
+        renderYearStats();
+        break;
+      case 'year-month':
+        // 고른 달의 월간 현황(종합)으로 돌아간다
+        statsMonth = el.dataset.month;
+        statsTab = 'all';
+        leaveYearStats();
         break;
 
       /* --- 일정 --- */
@@ -2921,6 +3173,21 @@ registerSW({ immediate: true });
       ui.todoEditingId = null;
       saveDB();
       renderMain();
+    } else if (type === 'goal-add') {
+      const text = form.text.value.trim();
+      if (!text) return form.text.focus();
+      (db.goals[ui.selected.slice(0, 7)] ||= []).push({ id: uid(), text });
+      saveDB();
+      renderMain();
+      focusField('[data-form="goal-add"] .todo-input'); // 연속 입력
+    } else if (type === 'goal-edit') {
+      const text = form.text.value.trim();
+      if (!text) return form.text.focus();
+      const g = (db.goals[ui.selected.slice(0, 7)] || []).find((x) => x.id === form.dataset.id);
+      if (g) g.text = text;
+      ui.goalEditingId = null;
+      saveDB();
+      renderMain();
     } else if (type === 'diary') {
       setDiary(ui.selected, form.text.value, form.mood.value);
       ui.diaryEditing = false;
@@ -3017,11 +3284,12 @@ registerSW({ immediate: true });
       }
       return;
     }
-    if (ui.todoEditingId) {
-      // 할 일 한 줄 수정 중이면 그 수정만 취소 (편집 모드 유지)
+    if (ui.todoEditingId || ui.goalEditingId) {
+      // 할 일 · 목표 한 줄 수정 중이면 그 수정만 취소 (편집 모드 유지)
       ui.todoEditingId = null;
+      ui.goalEditingId = null;
       renderMain();
-    } else if (ui.todoAdding || ui.diaryEditing) {
+    } else if (ui.todoAdding || ui.goalAdding || ui.diaryEditing) {
       resetEditing();
       renderMain();
     }

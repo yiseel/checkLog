@@ -79,6 +79,12 @@ create table if not exists public.planner_state (
 alter table public.planner_state
   add column if not exists events jsonb not null default '[]'::jsonb;
 
+-- 월 목표 (앱의 db.goals: { 'YYYY-MM': [{ id, text }] })
+alter table public.planner_state
+  add column if not exists goals jsonb not null default '{}'::jsonb;
+
+comment on column public.planner_state.goals is '월 목표. 키는 YYYY-MM, 값은 [{ id, text }]';
+
 alter table public.planner_state
   add column if not exists user_id uuid references auth.users (id) on delete cascade;
 

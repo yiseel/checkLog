@@ -1,6 +1,6 @@
 # CheckLog (체크로그)
 
-습관 · 할 일 · 일기 · 일정을 하루 단위로 기록하는 개인용 데일리 플래너입니다.
+습관 · 할 일 · 일기 · 일정과 월 목표를 하루 단위로 기록하는 개인용 데일리 플래너입니다.
 홈 화면에 설치해서 앱처럼 쓰는 PWA이고, 로그인하면 기록이 계정별로 Supabase에 저장됩니다.
 
 ## 기술 구성
@@ -71,6 +71,7 @@ node scripts/make-pwa-icons.mjs
 | `#/events` | 일정 관리 (달력 + 목록) |
 | `#/event/new` · `#/event/edit/:id` | 일정 추가 · 수정 팝업 |
 | `#/stats` | 월간 현황 |
+| `#/stats/year` | 연간 현황 |
 | `#/login` | 로그인 · 회원가입 |
 
 습관 · 일정 관리 화면은 로그인해야 들어갈 수 있습니다.
@@ -78,6 +79,7 @@ node scripts/make-pwa-icons.mjs
 ### 메인 (`#/`)
 
 - **달력**: header 안에 오늘부터 7일이 나오고, 펼치면 한 달 전체를 볼 수 있습니다. 기록이 있는 날에는 점이 찍힙니다. 날짜를 누르면 그날 기록으로 바뀝니다.
+- **월 목표**: 일정 위에 있고, 선택한 날짜가 속한 달의 목표 · 다짐만 나옵니다. 할 일처럼 + 버튼으로 편집 모드를 켜서 추가 · 수정 · 삭제합니다. 체크박스 없이 글머리 점과 문장만 보여줍니다.
 - **습관**: 그날 해야 하는 습관만 나옵니다. 체크박스로 완료를 표시하고, 이름을 눌러도 다른 동작은 하지 않습니다. 추가 · 수정은 › 버튼으로 들어가는 습관 관리 화면에서 합니다.
 - **할 일**: + 버튼으로 편집 모드를 켜면 추가 · 수정 · 삭제 · **내일로 미루기**를 할 수 있습니다. 미루기는 아직 완료하지 않은 할 일에만 나오고, 누르면 다음 날 목록 맨 아래로 옮겨집니다.
 - **일기**: 하루 한 편. 기분 이모지(😄 신남 · 😊 좋음 · 🙂 평온 · 😐 그저 그럼 · 😔 우울 · 😢 슬픔 · 😠 화남 · 😴 피곤)를 함께 고를 수 있습니다.
@@ -101,12 +103,21 @@ node scripts/make-pwa-icons.mjs
 
 달을 골라서 보고, 탭이 네 개 있습니다.
 
-- **종합**: 월간 달력에 날짜별 기록을 모아 보여줍니다.
+- **종합**: 월간 달력에 날짜별 기록을 모아 보여주고, 달력 아래에 그 달의 월 목표가 나옵니다.
 - **습관**: 습관별 그 달 달성률
 - **할 일**: 그 달 전체 완료율과, 주차별 카드(일요일 시작) 안에 날짜(`3일 (월)`)별 할 일 목록 · 완료율. 할 일이 없는 주는 카드를 만들지 않습니다.
 - **일기**: 기분 요약과 주차별 일기 카드. 일기를 쓴 줄을 누르면 일기장 모양 팝업으로 전체 내용을 봅니다.
 
 아직 오지 않은 달은 안내 문구를 함께 보여줍니다.
+
+### 연간 현황 (`#/stats/year`)
+
+월간 현황 종합 탭의 달력 아래 **연간 현황 보기** 버튼으로 들어갑니다.
+
+- 해를 골라서 보고, 맨 위에 그 해 합계(습관 달성률 · 할 일 달성률 · 작성한 일기)가 나옵니다.
+- 아래에 1월~12월이 한 줄씩 나오고, 달마다 종합 탭과 같은 세 값을 보여줍니다. 월 목표가 있는 달은 그 아래에 목표가 함께 나옵니다.
+- 한 줄을 누르면 그 달의 월간 현황으로 갑니다.
+- 아직 오지 않은 달과 처음 기록하기 전 달은 흐리게 표시하고, 습관 달성률은 `-`로 둡니다.
 
 ## 데이터
 
@@ -121,6 +132,7 @@ node scripts/make-pwa-icons.mjs
   todos: {},         // { 'YYYY-MM-DD': [{ id, text, done }] }
   diary: {},         // { 'YYYY-MM-DD': '내용' | { text, mood } }   ← 기분이 있을 때만 객체
   events: [],        // [{ id, title, start, end, startTime, endTime, place, repeat, lunar, color, memo }]
+  goals: {},         // { 'YYYY-MM': [{ id, text }] }   ← 월 목표
 }
 ```
 
@@ -142,9 +154,9 @@ node scripts/make-pwa-icons.mjs
 | 테이블 | 내용 |
 | --- | --- |
 | `profiles` | 계정 아이디(`username`). 가입하면 트리거 `handle_new_user`가 자동으로 만듭니다. |
-| `planner_state` | 계정별 전체 기록(`routines` · `routine_checks` · `todos` · `diary` · `events`, 모두 jsonb). RLS로 본인 줄만 읽고 씁니다. |
+| `planner_state` | 계정별 전체 기록(`routines` · `routine_checks` · `todos` · `diary` · `events` · `goals`, 모두 jsonb). RLS로 본인 줄만 읽고 씁니다. |
 
-`events` 컬럼이 없는 예전 DB에서는 일정만 이 기기에 남기고 나머지는 저장합니다. 이 경우 `schema.sql`을 다시 실행하면 됩니다.
+`events` · `goals` 컬럼이 없는 예전 DB에서는 그 항목(일정 · 월 목표)만 이 기기에 남기고 나머지는 저장합니다. 이 경우 `schema.sql`을 다시 실행하면 됩니다.
 
 ### 로그인 규칙
 
@@ -163,10 +175,10 @@ node scripts/make-pwa-icons.mjs
 | 날짜 유틸 | `fmt`, `parse`, `addDays`, `mondayOf` |
 | 화면 상태 | `ui` (선택 날짜, 편집 모드 등) |
 | 습관 · 일기 도메인 | `routineAppliesTo`, `weeklyCount`, `diaryText`, `setDiary` |
-| 메인 렌더링 | `renderCalendar`, `renderRoutines`, `renderTodos`, `renderDiary`, `renderMain` |
+| 메인 렌더링 | `renderCalendar`, `renderGoals`, `renderRoutines`, `renderTodos`, `renderDiary`, `renderMain` |
 | 습관 관리 | `openRoutineForm`, `renderRoutineForm`, `renderRoutineSortList` |
 | 일정 · 음력 | `toLunar`, `fromLunar`, `eventsOn`, `openEventForm`, `renderEventPage` |
-| 월간 현황 | `renderStats`, `renderMonthCalendar`, `renderMonthTodos`, `renderMonthDiary`, `showDiaryPopup` |
+| 월간 현황 | `renderStats`, `renderMonthCalendar`, `renderGoalSummary`, `renderMonthTodos`, `renderMonthDiary`, `showDiaryPopup` |
 | 공용 UI | `showDialog`(alert/confirm 대체), `showToast` |
 | 로그인 화면 · 라우팅 | `renderLogin`, `route` |
 | 이벤트 처리 | `onViewClick` — 버튼의 `data-action` 값으로 동작을 나눕니다 |
