@@ -19,7 +19,7 @@ registerSW({ immediate: true });
     todos: {},         // { 'YYYY-MM-DD': [{ id, text, done }] }
     diary: {},         // { 'YYYY-MM-DD': '내용' | { text: '내용', mood: '😊' } } — 기분이 있을 때만 객체
     events: [],        // [{ id, title, start, end, startTime, endTime, place, repeat, color, memo }]
-    goals: {},         // { 'YYYY-MM': [{ id, text }] } — 월 목표 · 다짐 (체크 없음)
+    goals: {},         // { 'YYYY-MM': [{ id, text, color? }] } — 월 목표 · 다짐 (체크 없음, color 없으면 기본 하늘색)
     money: {},         // 가계부 { categories, months: { 'YYYY-MM': { income } }, fixed: [고정지출] } — 아래 '가계부' 단락 참고
   });
 
@@ -690,7 +690,7 @@ registerSW({ immediate: true });
    * [체크박스 자리] [입력칸 — 글자 크기·줄 높이 동일] [저장 아이콘] [취소 아이콘]
    * form: 'todo-add' | 'todo-edit' | 'goal-add' | 'goal-edit'
    */
-  function todoInputRow({ form, id = '', value = '', done = false }) {
+  function todoInputRow({ form, id = '', value = '', done = false, color = '' }) {
     const [kind, mode] = form.split('-');
     const isAdd = mode === 'add';
     const noun = kind === 'goal' ? '목표' : '할 일';
@@ -698,7 +698,7 @@ registerSW({ immediate: true });
       <li class="item todo-item todo-editing">
         <form class="todo-inline" data-form="${form}" ${id ? `data-id="${id}"` : ''}>
           ${kind === 'goal'
-            ? '<span class="goal-bullet" aria-hidden="true"></span>'
+            ? `<span class="goal-bullet" style="${goalColorStyle(color)}" aria-hidden="true"></span>`
             : `<span class="todo-check-slot ${done ? 'done' : ''}" aria-hidden="true"></span>`}
           <input class="todo-input" name="text" value="${esc(value)}" maxlength="200" autocomplete="off"
                  placeholder="${kind === 'goal' ? '이번 달 목표나 다짐을 적어주세요' : '할 일을 입력해주세요'}"
@@ -706,8 +706,25 @@ registerSW({ immediate: true });
           <button class="btn sm icon primary" type="submit" aria-label="저장" title="저장 (Enter)">${SAVE_ICON}</button>
           <button class="btn sm icon" type="button" data-action="cancel-${form}"
                   aria-label="취소" title="취소 (Esc)">${CANCEL_ICON}</button>
+          ${kind === 'goal' ? goalPalette(color) : ''}
         </form>
       </li>`;
+  }
+
+  /* ---------- 월 목표 색상 ---------- */
+  // 첫 칸('')은 기본 하늘색
+  const GOAL_COLORS = ['', ...COLORS];
+  const goalColorStyle = (c) => (c ? `--gc:${esc(c)}` : '');
+  function goalPalette(color) {
+    return `
+      <div class="goal-palette" role="radiogroup" aria-label="목표 색상">
+        ${GOAL_COLORS.map(
+          (c) => `<button type="button" class="goal-swatch ${(color || '') === c ? 'selected' : ''}" style="${goalColorStyle(c)}"
+                     data-action="pick-goal-color" data-color="${c}" role="radio" aria-checked="${(color || '') === c}"
+                     aria-label="${c ? `색상 ${c}` : '기본 색상'}"></button>`
+        ).join('')}
+        <input type="hidden" name="color" value="${esc(color || '')}" />
+      </div>`;
   }
 
   /* ---------- 월 목표: 선택한 날짜가 속한 달의 목표 ---------- */
@@ -718,10 +735,10 @@ registerSW({ immediate: true });
 
     const items = goals
       .map((g) => {
-        if (editMode && ui.goalEditingId === g.id) return todoInputRow({ form: 'goal-edit', id: g.id, value: g.text });
+        if (editMode && ui.goalEditingId === g.id) return todoInputRow({ form: 'goal-edit', id: g.id, value: g.text, color: g.color });
         return `
           <li class="item todo-item goal-item">
-            <span class="goal-bullet" aria-hidden="true"></span>
+            <span class="goal-bullet" style="${goalColorStyle(g.color)}" aria-hidden="true"></span>
             <span class="text">${esc(g.text)}</span>
             ${editMode ? `
             <button class="btn sm icon" data-action="edit-goal" data-id="${g.id}" aria-label="수정" title="수정">${EDIT_ICON}</button>
@@ -730,7 +747,8 @@ registerSW({ immediate: true });
       })
       .join('');
 
-    const addRow = editMode && !ui.goalEditingId ? todoInputRow({ form: 'goal-add' }) : '';
+    // 새 목표 입력 줄은 방금 고른 색을 이어서 쓴다 (연속 입력)
+    const addRow = editMode && !ui.goalEditingId ? todoInputRow({ form: 'goal-add', color: ui.goalColor || '' }) : '';
 
     return `
       <section class="section">
@@ -2648,7 +2666,7 @@ registerSW({ immediate: true });
         ${
           goals.length
             ? `<ul class="goal-list">${goals
-                .map((g) => `<li><span class="goal-bullet" aria-hidden="true"></span>${esc(g.text)}</li>`)
+                .map((g) => `<li><span class="goal-bullet" style="${goalColorStyle(g.color)}" aria-hidden="true"></span>${esc(g.text)}</li>`)
                 .join('')}</ul>`
             : '<p class="empty">등록된 목표가 없어요.</p>'
         }
@@ -3279,7 +3297,7 @@ registerSW({ immediate: true });
               ${
                 goals.length
                   ? `<span class="year-goals">${goals
-                      .map((g) => `<span class="year-goal"><span class="goal-bullet" aria-hidden="true"></span>${esc(g.text)}</span>`)
+                      .map((g) => `<span class="year-goal"><span class="goal-bullet" style="${goalColorStyle(g.color)}" aria-hidden="true"></span>${esc(g.text)}</span>`)
                       .join('')}</span>`
                   : ''
               }
@@ -3627,6 +3645,19 @@ registerSW({ immediate: true });
         ui.goalEditingId = null;
         renderMain();
         break;
+      case 'pick-goal-color': {
+        const form = el.closest('form');
+        const c = el.dataset.color;
+        form.color.value = c;
+        form.querySelector('.goal-bullet')?.setAttribute('style', goalColorStyle(c));
+        form.querySelectorAll('.goal-swatch').forEach((b) => {
+          const on = b === el;
+          b.classList.toggle('selected', on);
+          b.setAttribute('aria-checked', on);
+        });
+        form.text.focus();
+        break;
+      }
       case 'edit-goal':
         ui.goalEditingId = id; // 편집 모드는 유지
         renderMain();
@@ -4220,7 +4251,9 @@ registerSW({ immediate: true });
     } else if (type === 'goal-add') {
       const text = form.text.value.trim();
       if (!text) return form.text.focus();
-      (db.goals[ui.selected.slice(0, 7)] ||= []).push({ id: uid(), text });
+      const color = form.color.value;
+      ui.goalColor = color;
+      (db.goals[ui.selected.slice(0, 7)] ||= []).push(color ? { id: uid(), text, color } : { id: uid(), text });
       saveDB();
       renderMain();
       focusField('[data-form="goal-add"] .todo-input'); // 연속 입력
@@ -4228,7 +4261,11 @@ registerSW({ immediate: true });
       const text = form.text.value.trim();
       if (!text) return form.text.focus();
       const g = (db.goals[ui.selected.slice(0, 7)] || []).find((x) => x.id === form.dataset.id);
-      if (g) g.text = text;
+      if (g) {
+        g.text = text;
+        if (form.color.value) g.color = form.color.value;
+        else delete g.color;
+      }
       ui.goalEditingId = null;
       saveDB();
       renderMain();

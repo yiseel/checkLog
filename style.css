@@ -813,8 +813,8 @@ body.modal-open { overflow: hidden; }
   width: 0.4375rem;
   height: 0.4375rem;
   border-radius: 50%;
-  background: var(--gold);
-  box-shadow: 0 0 0 3px rgba(163, 204, 218, 0.28);
+  background: var(--gc, var(--gold)); /* 목표마다 고른 색 (없으면 기본 하늘색) */
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gc, var(--gold)) 30%, transparent);
 }
 /* 메인: 체크박스 자리(약 24px)와 같은 폭을 차지하게 → 입력 줄과 글자 시작 위치가 같음 */
 .goal-item > .goal-bullet,
@@ -1622,3 +1622,18 @@ p.money-memo { margin: 0.375rem 0 0; white-space: pre-wrap; }
 .money-total--row > div:nth-child(2) { border-left: 1px solid var(--line); padding-left: 0.625rem; }
 /* 가계부 팝업 안내 문구: 입력칸 아래 왼쪽 정렬 */
 .money-modal .hint { text-align: left; }
+
+/* 월 목표 입력 줄: 아래에 색상 칸 (입력칸 시작 위치에 맞춤) */
+.todo-inline:has(.goal-palette) { flex-wrap: wrap; row-gap: 0.5rem; }
+.goal-palette { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 0.4375rem; padding-left: 2.0625rem; }
+.goal-swatch {
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--gc, var(--gold));
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+.goal-swatch.selected { box-shadow: 0 0 0 2px var(--sea-deep); }
